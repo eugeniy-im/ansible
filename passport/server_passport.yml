@@ -1,0 +1,319 @@
+## USAGE: ansible-playbook server_passport.yml -e "target_hosts='HOST'"
+## Tested in ansible 2.9.6
+## Version '21.04.2021'
+## Author 'eugeniy-im'
+---
+- name: Local tasks
+  hosts: localhost
+  gather_facts: no
+  tasks:
+
+    - name: Creating local passport folder
+      file:
+        path: ./passports
+        state: directory
+
+- name: Remote tasks
+  hosts: "{{target_hosts}}"
+  gather_facts: yes
+  become: yes
+  vars:
+    passport_filename: "./passports/{{ inventory_hostname }}.{{ ansible_date_time.date }}.txt"
+  ignore_errors: yes
+  tasks:
+
+#   Это не работает на некоторых убунтах. Баг service_facts.
+    - name: Get service facts (Bugged at Ubuntu)
+      service_facts:
+      register: srvfacts
+      when: ansible_distribution|lower != 'ubuntu'
+
+##----Begin of preparing files block
+    - name: Delete old passport files
+      file:
+        path: "{{passport_filename}}"
+        state: absent
+      delegate_to: localhost
+
+    - name: Create passport files
+      file:
+        path: "{{passport_filename}}"
+        state: touch
+      delegate_to: localhost
+
+    - name: Write passport header
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - '-----Section 0: Header----------'
+        - 'Passport file for server:"{{ ansible_hostname }}" FQDN:"{{ansible_fqdn}}", ansible inventory name:"{{inventory_hostname}}" created at {{ ansible_date_time.date }} {{ansible_date_time.time}}'
+        - 'Operating System:"{{ansible_distribution}} {{ansible_distribution_version}} {{ansible_machine}}" Kernel version:"{{ansible_kernel}}"'
+        - ''
+        - '-----Section 1: Users----------'
+      delegate_to: localhost
+
+##----Begin users block
+    - name: Connecting to users database
+      getent:
+        database: passwd
+
+    - name: Write usernames and shells
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "Username:'{{ item.key }}' Shell:'{{ item.value.5 }}'"
+      loop: "{{ getent_passwd|dict2items}}"
+      delegate_to: localhost
+
+##----Begin system info block
+    - name: Write system data header
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - " "
+        - "-----Section 2: System information----------"
+        - "Memory:'{{ansible_memory_mb.real.total}}mb'"
+        - "CPU Model:'{{ansible_processor[2]}}' Socket count:{{ansible_processor_cores}} Threads per core:{{ansible_processor_threads_per_core}}"
+        - '  '
+        - "-----Section 3: Storage configuration----------"
+        - "Storage devices:"
+      delegate_to: localhost
+
+##----Begin storage block
+    - name: Write block devices data
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "Device {{item.key}}: \n {{item.value|to_nice_yaml}}"
+      with_dict: "{{ ansible_devices }}"
+      delegate_to: localhost
+
+    - name: Write mount point header
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "Mounted filesystems:"
+      delegate_to: localhost
+
+    - name: Write mount points data
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "Device:'{{item.device}}' Mount point:'{{item.mount}}' Filesystem:'{{item.fstype}}' Mount options:'{{item.options}}' Total size:'{{ item.size_total }}' UUID:'{{item.uuid}}'"
+      with_items: "{{ ansible_mounts }}"
+      delegate_to: localhost
+
+##----Begin network interfaces block
+    - name: Write network config
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - '   '
+        - '-----Section 4: Network configuration----------'
+        - 'Default network interface:'
+        - '{{ansible_default_ipv4|to_nice_yaml}}'
+        - 'All configured ipv4 addresses:"{{ansible_all_ipv4_addresses}}" All configured ipv6 addresses:"{{ansible_all_ipv6_addresses}}"'
+        - 'Network interfaces information:'
+      delegate_to: localhost
+
+#   Метод по умолчанию, дает много информации, но может сломаться от экзотических настроек, например от интерфейсов докера.
+    - name: Get interface information
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{ansible_interfaces |  map('regex_replace','^','ansible_') |  map('extract',hostvars[inventory_hostname]) |  selectattr('ipv4') | list | to_nice_yaml }}"
+      delegate_to: localhost
+      register: ifresult
+
+#   Топорный метод через вызов 'ip a'
+    - name: Get interface information via 'ip a'
+      shell:
+        cmd: 'ip --brief a'
+      register: ifresult
+      when: ifresult is not defined or "failed" in ifresult or "exception" in ifresult
+
+    - name: Write ouput of 'ip a' (only if success)
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - 'All network interfaces:'
+        - '{{ifresult.stdout}}'
+      when: ifresult is defined
+      delegate_to: localhost
+
+#   Собирает только имена интерфейсов, на всякий случай, для проверки корректности методов выше.
+    - name: Write other network configuration headers
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - 'All registered network iterfaces names: {{ansible_interfaces|list}}'
+      delegate_to: localhost
+      when: ifresult is not defined or "failed" in ifresult or "exception" in ifresult
+
+#----Begin network configuration block
+    - name: Write opened network posts header
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "Opened network potrts:"
+      delegate_to: localhost
+
+    - name: Shell command to get opened ports
+      shell:
+        cmd: netstat -tunlp
+      register: nsout
+
+    - name: Write netstat out
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items: "{{nsout.stdout}}"
+      delegate_to: localhost
+
+##----Begin firewall block
+    - name: Get firewalld configuration
+      shell:
+        cmd: "firewall-cmd --list-all"
+      register: fwdstatus
+      when: "'firewalld' in srvfacts|string or 'firewalld.service' in srvfacts|string"
+
+    - name: Write firewalld config
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - "Firewalld configuration:"
+        - "{{fwdstatus.stdout}}"
+        - "{{fwdstatus.stderr}}"
+      delegate_to: localhost
+      when: fwdstatus is defined
+
+    - name: Get iptables configuration
+      shell:
+        cmd: "iptables -L -n"
+      register: iptstatus
+      when: "'iptables' in srvfacts|string or 'iptables.service' in srvfacts|string"
+
+    - name: Write iptables config
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - "Iptables configuration:"
+        - "{{iptstatus.stdout}}"
+        - "{{iptstatus.stderr}}"
+      delegate_to: localhost
+      when: iptstatus is defined
+
+    - name: Get ufw configuration
+      shell:
+        cmd: "ufw status numbered"
+      register: ufwstatus
+      when: "'ufw' in srvfacts|string or 'ufw.service' in srvfacts|string"
+
+    - name: Write ufw config
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - "Ufw configuration:"
+        - "{{ufwstatus.stdout}}"
+        - "{{ufwstatus.stderr}}"
+      delegate_to: localhost
+      when: ufwstatus is defined
+
+##----Begin software block
+    - name: Write software header
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - "       "
+        - "-----Section 5: Software information----------"
+        - "Registered services:"
+        - "#######"
+      delegate_to: localhost
+
+    - name: Write services
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{ srvfacts|to_nice_yaml|default( 'Unavaliable' ) }}"
+      delegate_to: localhost
+
+    - name: Write package list header
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - "########"
+        - "        "
+        - "List of installed packages:"
+      delegate_to: localhost
+
+    - name: Get packages
+      package_facts:
+        manager: auto
+
+    - name: Write packages
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{ansible_facts.packages|list}}"
+      delegate_to: localhost
+
+##----Begin checksums and stuff block
+    - name: Last section header
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - "         "
+        - "----------Section 6: Other----------"
+        - "Checksums of sensitive directories:"
+      delegate_to: localhost
+
+    - name: Calculating directories sha1sums
+      shell:
+        cmd: find "{{item}}" -xtype f -print0 | xargs -0 sha1sum | cut -b-40 | sort | sha1sum
+      with_items:
+        - /etc/
+        - /bin/
+        - /sbin/
+        - /usr/bin/
+        - /usr/sbin/
+        - /boot/
+      register: dirsums
+      become: yes
+
+    - name: Write directories info
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "Directory: '{{item.0}}' SHA1SUM: {{item.1.stdout}}"
+      with_together: 
+        - [ '/etc/','/bin/','/sbin/','/usr/bin/','/usr/sbin/','/boot/' ]
+        - "{{dirsums.results}}"
+      delegate_to: localhost
+
+    - name: Read selinux config (RedHad OS family ONLY)
+      shell:
+        cmd: cat /etc/sysconfig/selinux| grep '^SELINUX='
+      become: yes
+      register: selinux_status
+      when: ansible_os_family|lower == 'redhat'
+
+    - name: Write selinux policy either "Unavaliable"
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - "          "
+        - "SELINUX Policy: {{selinux_status.stdout|default('Unavaliable') }}"
+      delegate_to: localhost
+
+
+    - name: Write EOF
+      lineinfile:
+        path: "{{passport_filename}}"
+        line: "{{item}}"
+      with_items:
+        - "----------End Of Passport----------"
+      delegate_to: localhost
+
