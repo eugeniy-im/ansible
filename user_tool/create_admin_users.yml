@@ -1,0 +1,49 @@
+## Tested in ansible: 2.9.6
+---
+- name: Prepare users
+  hosts: "{{target_hosts}}"
+  ignore_unreachable: yes
+  ignore_errors: yes
+  gather_facts: yes
+  become: yes
+  vars: 
+    cpath: "./config"
+    sudogroup: "{{ 'wheel' if ansible_os_family == 'RedHat' or ansible_os_family == 'RED' else 'sudo' }}"
+  vars_files:
+    - "{{cpath}}/usersbase.yml"
+    - "{{cpath}}/adminusers.yml"
+  tasks:
+
+  - name: Get users database
+    getent:
+      database: passwd
+
+  - block:
+      - name: Create groups
+        group:
+          name: "{{ item.name }}"
+          gid: "{{ item.uid }}"
+          state: present
+        loop: "{{usersbase}}"
+        when: item.name in adminusers
+
+      - name: Create users
+        user:
+          name: "{{item.name}}"
+          group: "{{item.name}}"
+          uid: "{{item.uid}}"
+          groups: "{{sudogroup}}"
+          append: yes
+          state: present
+        loop: "{{usersbase}}"
+        when: item.name in adminusers
+
+      - name: Create auth keys
+        authorized_key:
+          user: "{{item.name}}"
+          key: "{{item.key}}"
+          exclusive: no
+          state: present
+        loop: "{{usersbase}}"
+        when: item.name in adminusers
+

@@ -1,0 +1,43 @@
+## Tested in ansible: 2.9.6
+---
+- name: Prepare users
+  hosts: "{{target_hosts}}"
+  ignore_unreachable: yes
+  ignore_errors: no
+  gather_facts: yes
+  become: yes
+  vars: 
+    cpath: "./config"
+    sudogroup: "{{ 'wheel' if ansible_os_family == 'RedHat' or ansible_os_family == 'RED' else 'sudo' }}"
+  vars_files:
+    - "{{cpath}}/usersbase.yml"
+  tasks:
+
+  - name: Check that target_user is defined
+    fail:
+      msg: "Target_user is not defined."
+    when: target_user is not defined
+
+  - name: Check user is not root
+    fail:
+      msg: "Target user cant be root"
+    when: target_user|lower == "root"
+
+  - name: Get users database
+    getent:
+      database: passwd
+
+  - name: Setup user fact
+    set_fact:
+      user_exist: false
+
+  -  name: User existing check
+     set_fact:
+       user_exist: true
+     when: target_user in getent_passwd|list
+
+  - name: Lock user
+    user:
+      name: "{{target_user}}"
+      shell: /sbin/nologin
+    when: user_exist

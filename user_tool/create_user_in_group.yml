@@ -1,0 +1,107 @@
+## Tested in ansible: 2.9.6
+---
+- name: Prepare users
+  hosts: "{{target_hosts}}"
+  ignore_unreachable: yes
+  ignore_errors: no
+  gather_facts: yes
+  become: yes
+  vars: 
+    cpath: "./config"
+  vars_files:
+    - "{{cpath}}/usersbase.yml"
+  tasks:
+  - name: Check that target_user is defined
+    fail:
+      msg: "Target_user is not defined."
+    when: target_user is not defined
+
+  - name: Check user is not root
+    fail:
+      msg: "Target user cant be root"
+    when: target_user|lower == "root"
+
+  - name: Check that target_group is defined
+    fail:
+      msg: "Target_group is not defined."
+    when: target_group is not defined
+
+  - name: Get users database
+    getent:
+      database: passwd
+
+  - name: Setup user fact
+    set_fact:
+      user_not_exist: true
+
+  - name: User existing check
+    set_fact:
+      user_not_exist: false
+    when: 
+      target_user in getent_passwd|list
+
+  - name: Create group
+    group:
+      name: "{{target_group}}"
+      state: present
+
+  - block:
+    - name: Create user group
+      group:
+        name: "{{ item.name }}"
+        state: present
+      loop: "{{usersbase}}"
+      when: item.name == target_user
+
+    - name: Setup GUID if user not exist
+      group:
+        name: "{{ item.name }}"
+        gid: "{{ item.uid }}"
+        state: present
+      loop: "{{usersbase}}"
+      when: user_not_exist and item.name == target_user
+
+    - name: Create user in userbase
+      user:
+        name: "{{item.name}}"
+        group: "{{item.name}}"
+        #uid: "{{item.uid}}"
+        #getent_passwd|list
+        groups: "{{target_group}}"
+        append: yes
+        state: present
+      loop: "{{usersbase}}"
+      when: item.name == target_user
+
+    - name: Set user ID from DB if user is not exist only
+      user:
+        name: '{{item.name}}'
+        uid: '{{item.uid}}'
+        state: present
+      loop: '{{usersbase}}'
+      when: user_not_exist and item.name == target_user
+
+    - name: Create auth keys
+      authorized_key:
+        user: "{{item.name}}"
+        key: "{{item.key}}"
+        exclusive: no
+        state: present
+      loop: "{{usersbase}}"
+      when: (item.name == target_user) and (item.uid > 1200 and item.uid < 1300)
+    when: target_user in "{{usersbase}}"
+
+  - block:
+    - name: Create group when user not in userbase
+      group:
+        name: "{{target_user}}"
+        state: present
+
+    - name: Create when user not in userbase
+      user:
+        name: "{{target_user}}"
+        group: "{{target_user}}"
+        groups: "{{target_group}}"
+        append: yes
+        state: present
+    when: target_user not in "{{usersbase}}"

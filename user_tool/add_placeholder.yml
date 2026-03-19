@@ -1,0 +1,33 @@
+## USAGE: ansible-playbook -i "/opt/ansible/inventories/netbox_dynamic/inventory.yml" add_placeholder.yml -e "target_hosts='HOST'"
+## Tested in ansible: 2.9.6
+---
+- name: Prepare users
+  hosts: "{{target_hosts}}"
+  ignore_unreachable: yes
+  ignore_errors: yes
+  gather_facts: yes
+  become: yes
+  vars:
+    cpath: './config'
+  vars_files:
+  - "{{cpath}}/placeholder.yml"
+
+  tasks:
+  - name: Get users database
+    getent:
+      database: passwd
+
+  - name: Create placeholder group
+    group:
+      name: "{{ph_group}}"
+      gid: "{{ph_uid}}"
+      state: present
+
+  - name: Create placeholder user
+    user:
+      name: "{{ph_user}}"
+      uid: "{{ph_uid}}"
+      group: "{{ph_group}}"
+      state: present
+      create_home: no
+      shell: "/usr/sbin/nologin"

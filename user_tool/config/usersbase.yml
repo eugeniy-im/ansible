@@ -1,0 +1,9 @@
+---
+usersbase:
+# Fixed users
+  - name: user1
+    uid: 1201
+    key: "ssh-rsa AAAAB..."
+  - name: user2
+    uid: 1202
+    key: "ssh-rsa AAAAB..."

@@ -1,0 +1,52 @@
+## Tested in ansible: 2.9.6
+---
+- name: Prepare users
+  hosts: "{{target_hosts}}"
+  ignore_unreachable: yes
+  ignore_errors: no
+  gather_facts: yes
+  become: yes
+  vars: 
+    cpath: "./config"
+    sudogroup: "{{ 'wheel' if ansible_os_family == 'RedHat' or ansible_os_family == 'RED' else 'sudo' }}"
+  vars_files:
+    - "{{cpath}}/usersbase.yml"
+  tasks:
+
+  - name: Check that target_user is defined
+    fail:
+      msg: "Target_user is not defined."
+    when: target_user is not defined
+
+  - name: Get users database
+    getent:
+      database: passwd
+
+  - name: Get groups database
+    getent:
+      database: group
+
+  - name: Setup user fact
+    set_fact:
+      user_exist: false
+
+  -  name: User existing check
+     set_fact:
+       user_exist: true
+     when: target_user in getent_passwd|list
+
+  - name: Update GUIDs
+    group:
+      name: "{{item.name}}"
+      gid: "{{item.uid}}"
+      state: present
+    loop: "{{ usersbase }}"
+    when: user_exist and item.name == target_user
+
+  - name: Update users UID
+    user:
+      name: "{{item.name}}"
+      uid: "{{item.uid}}"
+      state: present
+    loop: "{{ usersbase}}"
+    when: user_exist and item.name == target_user

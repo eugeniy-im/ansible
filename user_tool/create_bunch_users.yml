@@ -1,0 +1,56 @@
+## Tested in ansible: 2.9.6
+---
+- name: Prepare users
+  hosts: "{{target_hosts}}"
+  ignore_unreachable: yes
+  ignore_errors: yes
+  gather_facts: yes
+  become: yes
+  vars: 
+    cpath: "./config"
+  vars_files:
+    - "{{cpath}}/usersbase.yml"
+    - "{{cpath}}/bunchusers.yml"
+  tasks:
+  - name: Check that target group is defined
+    fail:
+      msg: 'target_group is not defined'
+    when: target_group is not defined
+
+  - name: Get users database
+    getent:
+      database: passwd
+
+  - block:
+      - name: Create main group
+        group:
+          name: '{{target_group}}'
+          state: present
+
+      - name: Create user groups
+        group:
+          name: "{{ item.name }}"
+          gid: "{{ item.uid }}"
+          state: present
+        loop: "{{usersbase}}"
+        when: item.name in bunchusers
+
+      - name: Create users
+        user:
+          name: "{{item.name}}"
+          group: "{{item.name}}"
+          uid: "{{item.uid}}"
+          groups: "{{target_group}}"
+          append: yes
+          state: present
+        loop: "{{usersbase}}"
+        when: item.name in bunchusers
+
+      - name: Create auth keys
+        authorized_key:
+          user: "{{item.name}}"
+          key: "{{item.key}}"
+          exclusive: no
+          state: present
+        loop: "{{usersbase}}"
+        when: item.name in bunchusers

@@ -1,0 +1,38 @@
+## Tested in ansible: 2.9.6
+---
+- name: Prepare users
+  hosts: "{{target_hosts}}"
+  ignore_unreachable: yes
+  ignore_errors: yes
+  gather_facts: yes
+  become: yes
+  vars: 
+    cpath: "./config"
+    sudogroup: "{{ 'wheel' if ansible_os_family == 'RedHat' or ansible_os_family == 'RED' else 'sudo' }}"
+  vars_files:
+    - "{{cpath}}/usersbase.yml"
+  tasks:
+
+  - name: Get users database
+    getent:
+      database: passwd
+
+  - name: Get groups database
+    getent:
+      database: group
+
+  - name: Update GUIDs
+    group:
+      name: "{{item.0.name}}"
+      gid: "{{item.0.uid}}"
+      state: present
+    loop: "{{ usersbase|product(getent_group|list)|list}}"
+    when: (item.0.name == item.1) and (item.0.uid > 1200 and item.0.uid < 1300)
+
+  - name: Update users UID
+    user:
+      name: "{{item.0.name}}"
+      uid: "{{item.0.uid}}"
+      state: present
+    loop: "{{ usersbase|product(getent_passwd|list)|list}}"
+    when: (item.0.name == item.1) and (item.0.uid > 1200 and item.0.uid < 1300)

@@ -1,0 +1,27 @@
+## Tested in ansible: 2.9.6
+---
+- name: Prepare users
+  hosts: "{{target_hosts}}"
+  ignore_unreachable: yes
+  ignore_errors: no
+  gather_facts: yes
+  become: yes
+  vars: 
+    cpath: "./config"
+    sudogroup: "{{ 'wheel' if ansible_os_family == 'RedHat' or ansible_os_family == 'RED' else 'sudo' }}"
+  vars_files:
+    - "{{cpath}}/usersbase.yml"
+  tasks:
+
+  - name: Get users database
+    getent:
+      database: passwd
+
+  - name: Create auth keys
+    authorized_key:
+      user: "{{item.0.name}}"
+      key: "{{item.0.key}}"
+      exclusive: no
+      state: present
+    loop: "{{ usersbase|product(getent_passwd|list)|list}}"
+    when: (item.0.name == item.1) and (item.0.uid > 1200 and item.0.uid < 1300)

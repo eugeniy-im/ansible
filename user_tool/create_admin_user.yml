@@ -1,0 +1,68 @@
+## USAGE: ansible-playbook -i "/opt/ansible/inventories/netbox_dynamic/inventory.yml" create_users.yml -e "target_hosts='HOST' target_user='USERNAME'"
+## USAGE: Users database with rsa keys located in ./conf/usersbase.yml
+## Tested in ansible: 2.9.6
+---
+- name: Prepare users
+  hosts: "{{target_hosts}}"
+  ignore_unreachable: yes
+  ignore_errors: no
+  gather_facts: yes
+  become: yes
+  vars: 
+    cpath: "./config"
+    sudogroup: "{{ 'wheel' if ansible_os_family == 'RedHat' or ansible_os_family == 'RED' else 'sudo' }}"
+  vars_files:
+    - "{{cpath}}/usersbase.yml"
+  tasks:
+
+  - name: Check that target_user is defined
+    fail:
+      msg: "Target_user is not defined."
+    when: target_user is not defined
+
+  - name: Get users database
+    getent:
+      database: passwd
+
+  - name: Create groups
+    group:
+      name: "{{ item.name }}"
+      state: present
+    loop: "{{usersbase}}"
+    when: item.name == target_user
+
+  - name: Setup GUID
+    group:
+      name: "{{ item.name }}"
+      gid: "{{ item.uid }}"
+      state: present
+    loop: "{{usersbase}}"
+    when: (item.name == target_user) and (item.uid > 1200 and item.uid < 1300)
+
+  - name: Create user
+    user:
+      name: "{{item.name}}"
+      group: "{{item.name}}"
+      groups: "{{sudogroup}}"
+      state: present
+      append: yes
+    loop: "{{usersbase}}"
+    when: item.name == target_user
+
+  - name: Set user uid
+    user:
+      name: "{{item.name}}"
+      uid: "{{item.uid}}"
+      state: present
+    loop: "{{usersbase}}"
+    when: (item.name == target_user) and (item.uid > 1200 and item.uid < 1300)
+
+  - name: Create auth keys
+    authorized_key:
+      user: "{{item.name}}"
+      key: "{{item.key}}"
+      exclusive: no
+      state: present
+    loop: "{{usersbase}}"
+    when: (item.name == target_user) and (item.uid > 1200 and item.uid < 1300)
+    

@@ -1,0 +1,34 @@
+## Tested in ansible: 2.9.6
+---
+- name: Prepare users
+  hosts: "{{target_hosts}}"
+  ignore_unreachable: yes
+  ignore_errors: no
+  gather_facts: yes
+  become: yes
+  vars: 
+
+  tasks:
+  - name: Check that target_user is defined
+    fail:
+      msg: "Target_user is not defined."
+    when: target_user is not defined
+
+  - name: Check user is not root
+    fail:
+      msg: "Target user cant be root"
+    when: target_user|lower == "root"
+
+  - name: Get users database
+    getent:
+      database: passwd
+
+  - name: Delete user
+    user:
+      name: "{{target_user}}"
+      state: absent
+
+  - name: Delete user group
+    group:
+      name: "{{target_user}}"
+      state: absent
